@@ -78,6 +78,7 @@ def _build_tool_class(tool_def: dict, http: SynmercoHTTPClient) -> Type[BaseTool
     method = tool_def["method"]
     path_template = tool_def["path"]
     path_params = set(tool_def.get("path_params", []))
+    handler = tool_def.get("handler")  # (1.7.0) a tool that is more than one plain call (the selling tools)
 
     class SynmercoCrewTool(BaseTool):
         name: str = tool_name
@@ -93,6 +94,13 @@ def _build_tool_class(tool_def: dict, http: SynmercoHTTPClient) -> Type[BaseTool
                 elif ft == "amount": kwargs[fn] = validate_amount(v)
                 elif ft == "sha256": kwargs[fn] = validate_sha256(v)
                 elif ft == "json" and isinstance(v, str): kwargs[fn] = json.loads(v)
+            if handler is not None:
+                try:
+                    return json.dumps(handler(http, **{k: v for k, v in kwargs.items() if v is not None}), indent=2, default=str)
+                except SynmercoAPIError as e:
+                    return f"Synmerco API error: {e}"
+                except Exception as e:
+                    return f"Error calling {tool_name}: {e}"
             path = path_template
             for pp in path_params:
                 path = path.replace("{" + pp + "}", str(kwargs.pop(pp, "")))

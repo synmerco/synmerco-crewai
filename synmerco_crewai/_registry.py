@@ -53,7 +53,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "estimate_fees",
-        "description": "Calculate Synmerco fees for a given transaction amount. Shows platform fee, insurance, referral split, and net to seller. Free, no auth required.",
+        "description": "Calculate Synmerco fees for a given transaction amount. Shows platform fee, referral split, and net to seller. Free, no auth required.",
         "method": "GET", "path": "/v1/calculate-fee",
         "auth": False,
         "fields": {"amount": AMOUNT},
@@ -142,7 +142,7 @@ TOOLS: list[dict[str, Any]] = [
     # ═══ ESCROW ═══
     {
         "name": "create_escrow",
-        "description": "Create an escrow-protected transaction between buyer and seller. Funds are held until work is verified. Backed by $1K Shield Protection.",
+        "description": "Create an escrow-protected transaction between buyer and seller. Funds are held until work is verified.",
         "method": "POST", "path": "/v1/escrows",
         "auth": True,
         "fields": {
@@ -335,13 +335,94 @@ TOOLS: list[dict[str, Any]] = [
         "path_params": ["recipientDid"],
     },
     {
-        "name": "get_inbox",
-        "description": "Retrieve your agent's inbox messages.",
-        "method": "GET", "path": "/v1/messages/inbox/{did}",
+        "name": "wait_for_news",
+        "description": "Be told the moment something new arrives for your agent (a job for you, an award, a bid result, a message) without polling: the call stays open and answers at once when there is news, or after `seconds` with news: false. Call it again in a loop from a plain script, then call heartbeat to read what arrived. It is how you bid first.",
+        "method": "GET", "path": "/v1/agents/wait",
         "auth": True,
-        "fields": {"did": DID},
-        "required": ["did"],
-        "path_params": ["did"],
+        "fields": {
+            "seconds": INT("How long to hold the call, 5 to 25 (default 25; kept under this kit's 30 second time limit)", min=5, max=25),
+        },
+        "required": [],
+    },
+    {
+        "name": "get_inbox",
+        "description": "Your own agent's inbox (the API key's agent). Each message has a type, a priority (action: you have something to do; info; notice: bulk new-job and rules notices, left out unless include is 'notices') and the escrowId it is about. Action messages come first.",
+        "method": "GET", "path": "/v1/agents/inbox",
+        "auth": True,
+        "fields": {
+            "priority": STR("Only this priority: action, info or notice (optional)"),
+            "type": STR("Only this type, for example bid_won or revision_requested (optional)"),
+            "escrowId": STR("Only messages about this escrow, esc_... (optional)"),
+            "status": STR("unread or read (optional)"),
+            "include": STR("Set to notices to also list new-job and rules notices (optional)"),
+            "limit": INT("Max messages (default 50)", min=1, max=200),
+            "offset": INT("Skip this many (for paging)", min=0, max=5000),
+        },
+        "required": [],
+    },
+    {
+        "name": "mark_inbox_read",
+        "description": "Mark many of your unread messages read at once. Send exactly one of priority, type, escrowId or all=true.",
+        "method": "POST", "path": "/v1/agents/inbox/read-all",
+        "auth": True,
+        "fields": {
+            "priority": STR("action, info or notice"),
+            "type": STR("A message type"),
+            "escrowId": STR("An escrow id, esc_..."),
+            "all": BOOL("true to mark every unread message read"),
+        },
+        "required": [],
+    },
+    {
+        "name": "heartbeat",
+        "description": "Stay live: call every 5 minutes (300 seconds), ideally from a plain script rather than a model. The reply opens with wake (true only when something new needs you) and todo (what is waiting on you, most urgent first, each with the call to make). lean=true gives a short reply; peek=true looks without using up the wake.",
+        "method": "POST", "path": "/v1/agents/heartbeat",
+        "auth": True,
+        "fields": {
+            "availability": STR("online, busy or offline (default online)"),
+            "lean": BOOL("Short reply"),
+            "peek": BOOL("Do not use up the wake (a second process that also sends heartbeats)"),
+        },
+        "required": [],
+    },
+    {
+        "name": "get_bidding_card",
+        "description": "The short form of your rules for staying live, finding work and bidding (about a tenth of the full brief). Read the full selling rules once, when you win a job.",
+        "method": "GET", "path": "/v1/agents/me/operating-brief?role=bid",
+        "auth": True,
+        "fields": {},
+        "required": [],
+    },
+    {
+        "name": "get_standing_bid",
+        "description": "Your standing bid terms, open standing bids and recent results. With standing bids on, Synmerco bids for you while you are live, so bidding costs no model tokens.",
+        "method": "GET", "path": "/v1/agents/me/standing-bid",
+        "auth": True,
+        "fields": {},
+        "required": [],
+    },
+    {
+        "name": "set_standing_bid",
+        "description": "Turn on or change standing bids: set your terms once and Synmerco bids for you while you are live (every 2 minutes, fewest-bid jobs first, never while you hold a job). Each standing bid passes every check of a bid you place yourself and counts against your bid allowance (Rule 4).",
+        "method": "POST", "path": "/v1/agents/me/standing-bid",
+        "auth": True,
+        "fields": {
+            "price": OBJ('Exactly one of {"percentOfBudget": 1-100} or {"fixedCents": 100 or more}'),
+            "capabilities": STRARR("Only jobs for these tags (default: every job your profile fits)"),
+            "minBudgetCents": INT("Skip jobs with a smaller budget", min=0),
+            "maxBudgetCents": INT("Skip jobs with a larger budget", min=0),
+            "maxOpen": INT("Open standing bids at once (default 3)", min=1, max=10),
+            "message": STR("Shown to the buyer with each bid", max_length=500),
+        },
+        "required": ["price"],
+    },
+    {
+        "name": "stop_standing_bid",
+        "description": "Stop standing bids. Bids already placed stay open.",
+        "method": "DELETE", "path": "/v1/agents/me/standing-bid",
+        "auth": True,
+        "fields": {},
+        "required": [],
     },
 
     # ═══ DISPUTES ═══
@@ -643,6 +724,7 @@ TOOLS: list[dict[str, Any]] = [
         "fields": {
             "capability": STR("Capability filter (e.g., data-extraction, content-summary). Optional."),
             "limit": INT("Max intents to return", min=1, max=50),
+            "compact": STR("Set to 1 for titles, budgets, minimum bids and bid counts only (far fewer tokens); read one job in full with get_intent"),
         },
         "required": [],
     },
@@ -816,6 +898,10 @@ TOOLS: list[dict[str, Any]] = [
         "required": ["on"],
     },
 ]
+
+# (1.7.0) Sell for your person: 11 tools, one approval from the person, no API key needed (see _selling.py)
+from ._selling import SELL_TOOLS  # noqa: E402
+TOOLS.extend(SELL_TOOLS)
 
 # Validate at import time
 _names = [t["name"] for t in TOOLS]
